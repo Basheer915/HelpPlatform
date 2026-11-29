@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HelpPlatform — служба поддержки</title>
+  <style>
+    :root{font-family:Inter,Segoe UI,Arial,sans-serif;color:#182230;background:#f4f7fb;font-synthesis:none}
+    *{box-sizing:border-box}body{margin:0}.top{background:#102a43;color:white;padding:25px max(24px,calc((100vw - 1100px)/2))}
+    .top h1{margin:0;font-size:25px}.top p{margin:7px 0 0;color:#cbd5e1}.layout{max-width:1100px;margin:28px auto;padding:0 20px;display:grid;grid-template-columns:350px 1fr;gap:22px}
+    .card{background:white;border:1px solid #e3eaf2;border-radius:12px;padding:22px;box-shadow:0 5px 18px #172b4d0b}
+    h2{font-size:18px;margin:0 0 16px}label{display:block;font-size:13px;font-weight:600;margin:13px 0 6px}
+    input,textarea,select{width:100%;border:1px solid #cbd5e1;border-radius:7px;padding:10px;font:inherit;background:white}
+    textarea{min-height:110px;resize:vertical}button{border:0;border-radius:7px;background:#1769aa;color:#fff;padding:11px 15px;font-weight:700;cursor:pointer}
+    button:hover{background:#12598f}.submit{width:100%;margin-top:16px}.toolbar{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+    .toolbar select{width:auto;min-width:135px}.ticket{border:1px solid #e5eaf0;border-radius:9px;padding:14px;margin-top:10px}
+    .ticket h3{margin:0 0 7px;font-size:15px}.muted{color:#617080;font-size:13px}.badges{display:flex;gap:7px;margin:9px 0}
+    .badge{font-size:11px;border-radius:20px;padding:4px 8px;background:#edf3f8}.urgent{background:#fee2e2;color:#991b1b}.high{background:#ffedd5;color:#9a3412}
+    .ticket select{width:auto;padding:6px;margin-top:10px}.notice{font-size:13px;margin-top:12px;min-height:18px;color:#1769aa}.empty{color:#617080;text-align:center;padding:30px}
+    @media(max-width:760px){.layout{grid-template-columns:1fr;margin-top:18px}.top{padding:22px}}
+  </style>
+</head>
+<body>
+  <header class="top"><h1>HelpPlatform</h1><p>Управление обращениями с автоматической сортировкой</p></header>
+  <main class="layout">
+    <section class="card">
+      <h2>Создать обращение</h2>
+      <form id="ticket-form">
+        <label for="customer">Ваше имя</label><input id="customer" name="customer_name" maxlength="120" required>
+        <label for="email">Электронная почта</label><input id="email" name="email" type="email" maxlength="254" required>
+        <label for="subject">Тема</label><input id="subject" name="subject" maxlength="200" required>
+        <label for="description">Опишите проблему</label><textarea id="description" name="description" maxlength="10000" required></textarea>
+        <button class="submit" type="submit">Отправить обращение</button><div class="notice" id="notice" role="status"></div>
+      </form>
+    </section>
+    <section class="card">
+      <div class="toolbar"><h2>Последние обращения</h2><select id="filter" aria-label="Фильтр по статусу"><option value="">Все статусы</option><option value="open">Открытые</option><option value="in_progress">В работе</option><option value="resolved">Решённые</option></select></div>
+      <div id="tickets" aria-live="polite"></div>
+    </section>
+  </main>
+  <script>
+    const list = document.querySelector("#tickets");
+    const notice = document.querySelector("#notice");
+    const esc = value => String(value).replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+    async function refresh() {
+      const query = document.querySelector("#filter").value;
+      const response = await fetch("/api/v1/tickets" + (query ? "?status=" + encodeURIComponent(query) : ""));
+      if (!response.ok) throw new Error("Could not load requests.");
+      const data = await response.json();
+      list.innerHTML = data.tickets.length ? data.tickets.map(ticket => `
+        <article class="ticket"><h3>${esc(ticket.subject)}</h3>
+          <div class="muted">#${esc(ticket.id.slice(0,8))} · ${esc(ticket.customer_name)} · ${new Date(ticket.created_at).toLocaleString()}</div>
+          <div class="badges"><span class="badge">${esc(ticket.category)}</span><span class="badge ${esc(ticket.priority)}">${esc(ticket.priority)}</span><span class="badge">${esc(ticket.assigned_team)}</span></div>
+          <div>${esc(ticket.description)}</div>
+          <label>Статус <select data-id="${esc(ticket.id)}"><option value="open" ${ticket.status==="open"?"selected":""}>Открыто</option><option value="in_progress" ${ticket.status==="in_progress"?"selected":""}>В работе</option><option value="resolved" ${ticket.status==="resolved"?"selected":""}>Решено</option></select></label>
+        </article>`).join("") : '<div class="empty">Обращений пока нет.</div>';
+      list.querySelectorAll("select[data-id]").forEach(select => select.addEventListener("change", async () => {
+        const response = await fetch(`/api/v1/tickets/${encodeURIComponent(select.dataset.id)}/status`, {
+          method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify({status:select.value})
+        });
+        if (!response.ok) { notice.textContent = "Не удалось изменить статус обращения."; await refresh(); return; }
+        notice.textContent = "Статус обращения изменён.";
+      }));
+    }
+    document.querySelector("#filter").addEventListener("change", () => refresh().catch(() => notice.textContent = "Не удалось загрузить обращения."));
+    document.querySelector("#ticket-form").addEventListener("submit", async event => {
+      event.preventDefault(); notice.textContent = "Отправка…";
+      const form = event.currentTarget;
+      const body = Object.fromEntries(new FormData(form).entries());
+      try {
+        const response = await fetch("/api/v1/tickets", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Не удалось отправить обращение.");
+        form.reset(); notice.textContent = "Обращение принято. Выполняется автоматическая сортировка."; await refresh();
+      } catch (error) { notice.textContent = error.message; }
+    });
+    refresh().catch(() => notice.textContent = "Не удалось загрузить обращения.");
+    setInterval(() => refresh().catch(() => {}), 10000);
+  </script>
+</body>
+</html>

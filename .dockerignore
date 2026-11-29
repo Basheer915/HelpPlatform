@@ -1,0 +1,10 @@
+.git
+.github
+.vscode
+.env
+.env.*
+!.env.example
+docs
+deployment
+scripts
+*.md
